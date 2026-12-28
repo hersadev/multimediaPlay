@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +25,7 @@ const localYtDlp = () => {
 };
 const YTDLP = process.env.YTDLP_PATH || localYtDlp() || 'yt-dlp';
 const FFMPEG = localBin('ffmpeg') || 'ffmpeg';
+const FFPROBE = localBin('ffprobe') || 'ffprobe';
 // yt-dlp necesita un motor JavaScript para YouTube: usamos el propio Node.
 const COMMON_ARGS = ['--js-runtimes', `node:${process.execPath}`];
 if (localBin('ffmpeg')) COMMON_ARGS.push('--ffmpeg-location', BIN_DIR);
@@ -43,6 +46,13 @@ const ALLOWED_HOSTS = new Set([
 
 const AUDIO_FORMATS = new Set(['mp3', 'm4a']);
 const VIDEO_QUALITIES = new Set(['best', '2160', '1440', '1080', '720', '480', '360']);
+
+// Compresión: CRF de x264 por nivel (en x265 se suma 5, que da una calidad
+// visual parecida). La resolución limita el lado corto del vídeo.
+const COMPRESS_LEVELS = { light: 23, medium: 26, strong: 30 };
+const COMPRESS_HEIGHTS = new Set(['original', '1080', '720', '480', '360']);
+const COMPRESS_CODECS = new Set(['h264', 'h265']);
+const MAX_UPLOAD_BYTES = 20 * 1024 ** 3;
 
 // ---------- Utilidades ----------
 
@@ -103,8 +113,8 @@ function cleanError(stderr) {
 const jobs = new Map();
 
 function publicJob(job) {
-  const { id, status, percent, speed, eta, stage, fileName, error } = job;
-  return { id, status, percent, speed, eta, stage, fileName, error };
+  const { id, status, percent, speed, eta, stage, fileName, error, inputSize, outputSize } = job;
+  return { id, status, percent, speed, eta, stage, fileName, error, inputSize, outputSize };
 }
 
 function emit(job) {
@@ -112,13 +122,15 @@ function emit(job) {
   for (const res of job.listeners) res.write(data);
 }
 
-function removeJob(id) {
+function removeJob(id, { sync = false } = {}) {
   const job = jobs.get(id);
   if (!job) return;
   clearTimeout(job.ttl);
   if (job.child && job.child.exitCode === null) job.child.kill('SIGKILL');
   for (const res of job.listeners) res.end();
-  fs.rm(job.dir, { recursive: true, force: true }, () => {});
+  // Al apagar el servidor hay que borrar antes de salir del proceso.
+  if (sync) fs.rmSync(job.dir, { recursive: true, force: true });
+  else fs.rm(job.dir, { recursive: true, force: true }, () => {});
   jobs.delete(id);
 }
 
@@ -249,6 +261,171 @@ function startJob(opts) {
   return job;
 }
 
+// ---------- Compresión de vídeo ----------
+
+let activeUploads = 0;
+
+function isBusy(job) {
+  return job.status === 'downloading' || job.status === 'processing';
+}
+
+function formatEta(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '';
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? `${h}:` : '') + `${mm}:${String(s).padStart(2, '0')}`;
+}
+
+function probe(file) {
+  return new Promise((resolve, reject) => {
+    const args = ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', file];
+    const child = spawn(FFPROBE, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('error', (e) => reject(new Error(`No se pudo ejecutar ffprobe: ${e.message}`)));
+    child.on('close', (code) => {
+      let info = null;
+      try {
+        info = JSON.parse(out);
+      } catch {}
+      const hasVideo = info?.streams?.some((s) => s.codec_type === 'video');
+      const duration = Number(info?.format?.duration);
+      if (code !== 0 || !hasVideo) return reject(new Error('El archivo no es un vídeo que se pueda leer.'));
+      resolve({ duration: Number.isFinite(duration) ? duration : 0 });
+    });
+  });
+}
+
+function buildCompressArgs({ input, output, level, height, codec, targetMb, duration }) {
+  const args = ['-hide_banner', '-nostdin', '-y', '-v', 'error', '-i', input, '-map', '0:v:0', '-map', '0:a:0?'];
+
+  // Limita el lado corto (sirve para vídeos horizontales y verticales) y
+  // deja siempre dimensiones pares, que yuv420p exige.
+  const vf = height === 'original'
+    ? 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+    : `scale='if(gt(iw,ih),-2,min(${height},trunc(iw/2)*2))':'if(gt(iw,ih),min(${height},trunc(ih/2)*2),-2)'`;
+  args.push('-vf', vf, '-pix_fmt', 'yuv420p');
+
+  let audioKbps = level === 'strong' ? 96 : 128;
+  let videoKbps = null;
+  if (targetMb) {
+    // Reserva un 4 % para el contenedor y reparte el resto entre imagen y sonido.
+    const totalKbps = (targetMb * 8 * 1024 * 0.96) / duration;
+    if (totalKbps < 400) audioKbps = 64;
+    videoKbps = Math.floor(totalKbps - audioKbps);
+  }
+
+  if (codec === 'h265') {
+    args.push('-c:v', 'libx265', '-preset', 'fast', '-tag:v', 'hvc1', '-x265-params', 'log-level=error');
+  } else {
+    args.push('-c:v', 'libx264', '-preset', 'medium');
+  }
+  if (videoKbps) {
+    args.push('-b:v', `${videoKbps}k`, '-maxrate', `${Math.floor(videoKbps * 1.5)}k`, '-bufsize', `${videoKbps * 2}k`);
+  } else {
+    args.push('-crf', String(COMPRESS_LEVELS[level] + (codec === 'h265' ? 5 : 0)));
+  }
+
+  args.push(
+    '-c:a', 'aac', '-b:a', `${audioKbps}k`,
+    '-movflags', '+faststart',
+    '-progress', 'pipe:1', '-nostats',
+    output,
+  );
+  return args;
+}
+
+function startCompressJob({ dir, input, inputSize, originalName, duration, ...opts }) {
+  const id = randomUUID();
+  const base = path.parse(originalName).name || 'video';
+  const output = path.join(dir, 'output.mp4');
+  const job = {
+    id,
+    dir,
+    status: 'processing',
+    stage: 'Comprimiendo…',
+    percent: 0,
+    speed: '',
+    eta: '',
+    fileName: null,
+    filePath: null,
+    error: null,
+    inputSize,
+    outputSize: null,
+    listeners: new Set(),
+    stderr: '',
+  };
+  jobs.set(id, job);
+  job.ttl = setTimeout(() => removeJob(id), JOB_TTL_MS);
+
+  const child = spawn(FFMPEG, buildCompressArgs({ input, output, duration, ...opts }), {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  job.child = child;
+
+  let buf = '';
+  let speed = 0;
+  child.stdout.on('data', (d) => {
+    buf += d;
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      const [key, value = ''] = line.trim().split('=');
+      if (key === 'speed') {
+        speed = parseFloat(value) || 0;
+      } else if (key === 'out_time_us' && duration > 0) {
+        const done = Number(value) / 1e6;
+        if (!Number.isFinite(done) || done < 0) continue;
+        job.percent = Math.min(99, (done / duration) * 100);
+        job.speed = speed ? `${speed.toFixed(1).replace('.', ',')}×` : '';
+        job.eta = speed ? formatEta((duration - done) / speed) : '';
+      } else if (key === 'progress') {
+        emit(job);
+      }
+    }
+  });
+  child.stderr.on('data', (d) => (job.stderr += d));
+
+  child.on('error', (e) => {
+    job.status = 'error';
+    job.error = `No se pudo ejecutar ffmpeg: ${e.message}`;
+    emit(job);
+  });
+
+  child.on('close', (code) => {
+    if (job.status === 'error') return;
+    if (code !== 0 || !fs.existsSync(output)) {
+      const last = stripAnsi(job.stderr).trim().split('\n').at(-1);
+      job.status = 'error';
+      job.error = last ? `La compresión ha fallado: ${last}` : 'La compresión ha fallado.';
+      emit(job);
+      return;
+    }
+    fs.rm(input, { force: true }, () => {});
+    job.outputSize = fs.statSync(output).size;
+    if (job.outputSize >= inputSize) {
+      job.status = 'error';
+      job.error = 'El vídeo ya estaba muy comprimido y el resultado no ocupa menos. '
+        + 'Prueba con una compresión más fuerte o una resolución menor.';
+      emit(job);
+      return;
+    }
+    job.status = 'done';
+    job.percent = 100;
+    job.stage = '¡Listo!';
+    job.speed = '';
+    job.eta = '';
+    job.fileName = `${base} (comprimido).mp4`;
+    job.filePath = output;
+    emit(job);
+  });
+
+  return job;
+}
+
 // ---------- Rutas ----------
 
 const app = express();
@@ -300,13 +477,82 @@ app.post('/api/download', (req, res) => {
   const format = AUDIO_FORMATS.has(req.body?.format) ? req.body.format : 'mp3';
   const quality = VIDEO_QUALITIES.has(String(req.body?.quality)) ? String(req.body.quality) : 'best';
 
-  const active = [...jobs.values()].filter((j) => j.status === 'downloading' || j.status === 'processing');
-  if (active.length >= MAX_JOBS) {
+  if ([...jobs.values()].filter(isBusy).length + activeUploads >= MAX_JOBS) {
     return res.status(429).json({ error: 'Hay demasiadas descargas en curso. Espera a que termine alguna.' });
   }
 
   const job = startJob({ url, type, format, quality });
   res.json({ id: job.id });
+});
+
+// El cuerpo es el propio archivo (sin multipart) y las opciones van en la URL.
+app.post('/api/compress', async (req, res) => {
+  const level = req.query.level in COMPRESS_LEVELS ? req.query.level : 'medium';
+  const height = COMPRESS_HEIGHTS.has(String(req.query.height)) ? String(req.query.height) : 'original';
+  const codec = COMPRESS_CODECS.has(req.query.codec) ? req.query.codec : 'h264';
+  const targetMb = req.query.targetMb ? Number(req.query.targetMb) : null;
+  let originalName = 'video';
+  try {
+    originalName = path.basename(decodeURIComponent(req.get('X-File-Name') || 'video')).slice(0, 200);
+  } catch {}
+
+  const fail = (status, error) => {
+    req.resume();
+    res.status(status).json({ error });
+  };
+  if (targetMb !== null && !(targetMb >= 1 && targetMb <= 100_000)) {
+    return fail(400, 'El tamaño objetivo debe ser un número de megas mayor que 0.');
+  }
+  const declared = Number(req.get('Content-Length'));
+  if (declared > MAX_UPLOAD_BYTES) return fail(413, 'El archivo es demasiado grande (máximo 20 GB).');
+  if ([...jobs.values()].filter(isBusy).length + activeUploads >= MAX_JOBS) {
+    return fail(429, 'Hay demasiados trabajos en curso. Espera a que termine alguno.');
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multimediaplay-'));
+  const ext = (path.extname(originalName).toLowerCase().match(/^\.[a-z0-9]{1,5}$/) || ['.bin'])[0];
+  const input = path.join(dir, `input${ext}`);
+  let received = 0;
+  activeUploads++;
+
+  try {
+    await pipeline(
+      req,
+      new Transform({
+        transform(chunk, _enc, cb) {
+          received += chunk.length;
+          lastActivity = Date.now();
+          if (received > MAX_UPLOAD_BYTES) cb(new Error('too-big'));
+          else cb(null, chunk);
+        },
+      }),
+      fs.createWriteStream(input),
+    );
+  } catch (e) {
+    activeUploads--;
+    fs.rm(dir, { recursive: true, force: true }, () => {});
+    if (e.message === 'too-big') return fail(413, 'El archivo es demasiado grande (máximo 20 GB).');
+    return res.headersSent || res.destroyed ? undefined : res.status(400).json({ error: 'La subida se ha interrumpido.' });
+  }
+  activeUploads--;
+
+  if (!received) {
+    fs.rm(dir, { recursive: true, force: true }, () => {});
+    return res.status(400).json({ error: 'No se ha recibido ningún archivo.' });
+  }
+
+  try {
+    const { duration } = await probe(input);
+    if (targetMb && !duration) throw new Error('No se sabe cuánto dura el vídeo, así que no se puede ajustar a un tamaño.');
+    if (targetMb && (targetMb * 8 * 1024 * 0.96) / duration < 150) {
+      throw new Error(`${targetMb} MB es demasiado poco para un vídeo de esta duración.`);
+    }
+    const job = startCompressJob({ dir, input, inputSize: received, originalName, duration, level, height, codec, targetMb });
+    res.json({ id: job.id });
+  } catch (e) {
+    fs.rm(dir, { recursive: true, force: true }, () => {});
+    res.status(400).json({ error: e.message });
+  }
 });
 
 // La página llama aquí cada 20 s mientras está abierta.
@@ -353,19 +599,22 @@ if (!checkBinary(YTDLP)) {
 if (!checkBinary(FFMPEG)) {
   console.warn('⚠️  No se encuentra ffmpeg (necesario para MP3 y para unir vídeo+audio). Ejecuta: npm install');
 }
+if (!checkBinary(FFPROBE)) {
+  console.warn('⚠️  No se encuentra ffprobe (necesario para comprimir vídeo). Ejecuta: npm install');
+}
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`MultimediaPlay listo en http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
 });
 
 function shutdown() {
-  for (const id of [...jobs.keys()]) removeJob(id);
+  for (const id of [...jobs.keys()]) removeJob(id, { sync: true });
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
 }
 if (IDLE_SHUTDOWN_MIN > 0) {
   setInterval(() => {
-    const busy = [...jobs.values()].some((j) => j.status === 'downloading' || j.status === 'processing');
+    const busy = activeUploads > 0 || [...jobs.values()].some(isBusy);
     if (!busy && Date.now() - lastActivity > IDLE_SHUTDOWN_MIN * 60_000) {
       console.log(`Sin actividad durante ${IDLE_SHUTDOWN_MIN} min: apagando.`);
       shutdown();

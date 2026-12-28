@@ -3,16 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MultimediaPlay · Descarga audio o vídeo</title>
+  <title>MultimediaPlay · Descarga y comprime vídeo</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <main class="app">
     <header class="hero">
       <h1>Multimedia<span>Play</span></h1>
-      <p>Pega un enlace de YouTube y elige si quieres el audio o el vídeo.</p>
+      <p id="hero-text">Pega un enlace de YouTube y elige si quieres el audio o el vídeo.</p>
     </header>
 
+    <nav class="modes" role="tablist" aria-label="Herramienta">
+      <button type="button" role="tab" class="mode active" data-mode="youtube" aria-selected="true">⬇️ Descargar de YouTube</button>
+      <button type="button" role="tab" class="mode" data-mode="compress" aria-selected="false">🗜️ Comprimir vídeo</button>
+    </nav>
+
+    <div id="youtube-panel">
     <form id="search-form" class="search" autocomplete="off">
       <input
         id="url"
@@ -65,13 +71,86 @@
       </div>
 
       <div id="progress" class="progress" hidden>
-        <div class="bar"><div id="bar-fill"></div></div>
+        <div class="bar"><div id="bar-fill" class="bar-fill"></div></div>
         <div class="progress-info">
           <span id="stage">Preparando…</span>
           <span id="stats"></span>
         </div>
       </div>
     </section>
+    </div>
+
+    <div id="compress-panel" hidden>
+      <label id="drop" class="drop" tabindex="0">
+        <input id="file" type="file" accept="video/*,.mkv,.mov,.avi,.wmv,.flv,.webm,.m4v,.3gp,.mts,.ts" hidden />
+        <strong>Arrastra aquí un vídeo</strong>
+        <span>o haz clic para elegirlo</span>
+      </label>
+
+      <p id="c-error" class="error" role="alert" hidden></p>
+
+      <section id="c-card" class="card" hidden>
+        <div class="preview">
+          <div class="thumb">
+            <video id="c-video" muted playsinline preload="metadata"></video>
+            <span id="c-duration" class="duration" hidden></span>
+          </div>
+          <div class="meta">
+            <h2 id="c-name"></h2>
+            <p id="c-size"></p>
+            <button id="c-change" type="button" class="link">Elegir otro</button>
+          </div>
+        </div>
+
+        <div class="options compress-opts">
+          <label>
+            Compresión
+            <select id="c-level">
+              <option value="light">Ligera · casi sin pérdida visible</option>
+              <option value="medium" selected>Equilibrada (recomendada)</option>
+              <option value="strong">Fuerte · archivo mínimo</option>
+              <option value="target">Ajustar a un tamaño…</option>
+            </select>
+          </label>
+
+          <label id="c-target-opts" hidden>
+            Tamaño máximo (MB)
+            <input id="c-target" type="number" min="1" step="1" inputmode="numeric" placeholder="p. ej. 25" />
+          </label>
+
+          <label>
+            Resolución
+            <select id="c-height">
+              <option value="original">Mantener la original</option>
+              <option value="1080">Hasta 1080p</option>
+              <option value="720">Hasta 720p</option>
+              <option value="480">Hasta 480p</option>
+              <option value="360">Hasta 360p</option>
+            </select>
+          </label>
+
+          <label>
+            Códec
+            <select id="c-codec">
+              <option value="h264">H.264 · se abre en cualquier sitio</option>
+              <option value="h265">H.265 · más pequeño, más lento</option>
+            </select>
+          </label>
+        </div>
+
+        <button id="c-btn" type="button" class="primary wide">Comprimir</button>
+
+        <div id="c-progress" class="progress" hidden>
+          <div class="bar"><div id="c-bar-fill" class="bar-fill"></div></div>
+          <div class="progress-info">
+            <span id="c-stage">Preparando…</span>
+            <span id="c-stats"></span>
+          </div>
+        </div>
+
+        <p id="c-result" class="result" hidden></p>
+      </section>
+    </div>
 
     <footer>
       Descarga solo contenido que te pertenezca o que tengas permiso para guardar.

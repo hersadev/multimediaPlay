@@ -1,7 +1,7 @@
 {
   "name": "multimediaplay",
   "version": "1.0.0",
-  "description": "Web local para descargar el audio o el vídeo de un enlace de YouTube",
+  "description": "Web local para descargar audio o vídeo de YouTube y comprimir vídeos",
   "main": "server.js",
   "type": "module",
   "scripts": {
