@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MultimediaPlay · Descarga audio o vídeo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="hero">
+      <h1>Multimedia<span>Play</span></h1>
+      <p>Pega un enlace de YouTube y elige si quieres el audio o el vídeo.</p>
+    </header>
+
+    <form id="search-form" class="search" autocomplete="off">
+      <input
+        id="url"
+        type="url"
+        inputmode="url"
+        placeholder="https://www.youtube.com/watch?v=…"
+        aria-label="Enlace de YouTube"
+        required
+      />
+      <button id="search-btn" type="submit">
+        <span class="btn-label">Buscar</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+    </form>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section id="result" class="card" hidden>
+      <div class="preview">
+        <div class="thumb">
+          <img id="thumb" alt="" />
+          <span id="duration" class="duration"></span>
+        </div>
+        <div class="meta">
+          <h2 id="title"></h2>
+          <p id="uploader"></p>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" class="tab active" data-type="audio" aria-selected="true">🎵 Audio</button>
+        <button type="button" role="tab" class="tab" data-type="video" aria-selected="false">🎬 Vídeo</button>
+      </div>
+
+      <div class="options">
+        <label id="audio-opts">
+          Formato
+          <select id="audio-format">
+            <option value="mp3">MP3 (máxima calidad)</option>
+            <option value="m4a">M4A / AAC</option>
+          </select>
+        </label>
+
+        <label id="video-opts" hidden>
+          Calidad
+          <select id="video-quality"></select>
+        </label>
+
+        <button id="download-btn" type="button" class="primary">Descargar</button>
+      </div>
+
+      <div id="progress" class="progress" hidden>
+        <div class="bar"><div id="bar-fill"></div></div>
+        <div class="progress-info">
+          <span id="stage">Preparando…</span>
+          <span id="stats"></span>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      Descarga solo contenido que te pertenezca o que tengas permiso para guardar.
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
