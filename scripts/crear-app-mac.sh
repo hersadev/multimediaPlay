@@ -17,7 +17,7 @@ APP_NAME="MultimediaPlay"
 APP_DIR="$HOME/Applications"
 APP_PATH="$APP_DIR/$APP_NAME.app"
 PORT="${PORT:-3000}"
-IDLE_MIN="${IDLE_SHUTDOWN_MIN:-15}"
+IDLE_MIN="${IDLE_SHUTDOWN_MIN:-5}"
 LOG="$HOME/Library/Logs/$APP_NAME.log"
 
 if [[ -z "$NODE_BIN" ]]; then

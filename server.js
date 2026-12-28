@@ -309,7 +309,7 @@ app.post('/api/download', (req, res) => {
   res.json({ id: job.id });
 });
 
-// La página llama aquí cada minuto mientras está abierta.
+// La página llama aquí cada 20 s mientras está abierta.
 app.get('/api/ping', (req, res) => res.status(204).end());
 
 app.get('/api/progress/:id', (req, res) => {
@@ -370,7 +370,7 @@ if (IDLE_SHUTDOWN_MIN > 0) {
       console.log(`Sin actividad durante ${IDLE_SHUTDOWN_MIN} min: apagando.`);
       shutdown();
     }
-  }, 30_000).unref();
+  }, 10_000).unref();
 }
 
 process.on('SIGINT', shutdown);

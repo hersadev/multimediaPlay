@@ -187,4 +187,4 @@ function followProgress(id) {
 
 // Mantiene vivo el servidor mientras la pestaña esté abierta
 // (la app de macOS lo apaga solo cuando nadie lo usa).
-setInterval(() => fetch('/api/ping').catch(() => {}), 60_000);
+setInterval(() => fetch('/api/ping').catch(() => {}), 20_000);

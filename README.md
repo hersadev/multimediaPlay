@@ -34,7 +34,8 @@ npm run crear-app
 Crea `~/Applications/MultimediaPlay.app` y un alias en el Escritorio. Al
 abrirla con doble clic arranca el servidor en segundo plano y abre el
 navegador; si ya estaba en marcha, solo abre el navegador. El servidor se
-apaga solo tras 15 minutos sin ninguna pestaña abierta ni descargas en curso.
+apaga solo 5 minutos después de cerrar la pestaña (si la vuelves a abrir antes,
+la cuenta atrás se reinicia) y nunca mientras haya una descarga en curso.
 
 - Registro del servidor: `~/Library/Logs/MultimediaPlay.log`
 - Vuelve a ejecutar `npm run crear-app` si mueves el proyecto de carpeta o
