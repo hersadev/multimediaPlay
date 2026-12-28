@@ -7,6 +7,7 @@
   "scripts": {
     "postinstall": "node scripts/setup.js",
     "update-ytdlp": "node scripts/setup.js --update",
+    "crear-app": "bash scripts/crear-app-mac.sh",
     "start": "node server.js",
     "dev": "node --watch server.js"
   },

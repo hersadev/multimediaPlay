@@ -25,6 +25,21 @@ Abre <http://127.0.0.1:3000>, pega el enlace, pulsa **Buscar**, elige
 La primera petición tras instalar puede tardar unos segundos más mientras
 macOS verifica el ejecutable de yt-dlp.
 
+### App de macOS (sin Terminal)
+
+```bash
+npm run crear-app
+```
+
+Crea `~/Applications/MultimediaPlay.app` y un alias en el Escritorio. Al
+abrirla con doble clic arranca el servidor en segundo plano y abre el
+navegador; si ya estaba en marcha, solo abre el navegador. El servidor se
+apaga solo tras 15 minutos sin ninguna pestaña abierta ni descargas en curso.
+
+- Registro del servidor: `~/Library/Logs/MultimediaPlay.log`
+- Vuelve a ejecutar `npm run crear-app` si mueves el proyecto de carpeta o
+  cambias de versión de Node (la app guarda ambas rutas).
+
 ### Mantener yt-dlp al día
 
 YouTube cambia a menudo y yt-dlp se actualiza para seguirle. Si las descargas

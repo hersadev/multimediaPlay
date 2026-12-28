@@ -27,6 +27,9 @@ const FFMPEG = localBin('ffmpeg') || 'ffmpeg';
 const COMMON_ARGS = ['--js-runtimes', `node:${process.execPath}`];
 if (localBin('ffmpeg')) COMMON_ARGS.push('--ffmpeg-location', BIN_DIR);
 const MAX_JOBS = 3;
+// Si se define (lo hace la app de macOS), el servidor se apaga solo tras
+// estos minutos sin ninguna pestaña abierta ni descargas en curso.
+const IDLE_SHUTDOWN_MIN = Number(process.env.IDLE_SHUTDOWN_MIN) || 0;
 const JOB_TTL_MS = 15 * 60 * 1000;
 
 const ALLOWED_HOSTS = new Set([
@@ -249,6 +252,11 @@ function startJob(opts) {
 // ---------- Rutas ----------
 
 const app = express();
+let lastActivity = Date.now();
+app.use((req, res, next) => {
+  lastActivity = Date.now();
+  next();
+});
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -301,6 +309,9 @@ app.post('/api/download', (req, res) => {
   res.json({ id: job.id });
 });
 
+// La página llama aquí cada minuto mientras está abierta.
+app.get('/api/ping', (req, res) => res.status(204).end());
+
 app.get('/api/progress/:id', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) return res.status(404).end();
@@ -352,5 +363,15 @@ function shutdown() {
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
 }
+if (IDLE_SHUTDOWN_MIN > 0) {
+  setInterval(() => {
+    const busy = [...jobs.values()].some((j) => j.status === 'downloading' || j.status === 'processing');
+    if (!busy && Date.now() - lastActivity > IDLE_SHUTDOWN_MIN * 60_000) {
+      console.log(`Sin actividad durante ${IDLE_SHUTDOWN_MIN} min: apagando.`);
+      shutdown();
+    }
+  }, 30_000).unref();
+}
+
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
